@@ -1,0 +1,19 @@
+[package]
+name = "assets_manager"
+version = "1.0.0"
+edition = "2021"
+description = "资产管家：个人资产管理 + 零售仓库管理，纯 Rust 标准库实现"
+
+[lib]
+name = "assets_manager"
+path = "src/lib.rs"
+
+[[bin]]
+name = "assets_manager"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

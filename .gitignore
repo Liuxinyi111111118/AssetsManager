@@ -1,0 +1,6 @@
+# 构建产物与本地运行数据（含个人台账数据，绝不入库）
+/target/
+/data/
+.screenshots/
+*.log
+*.exe
