@@ -188,6 +188,9 @@ fn group_and_category_are_independent() {
     let cd = v.get("category_dist").unwrap().as_arr().unwrap();
     assert!(cd.iter().any(|c| c.str_or("category", "") == "电脑"));
     assert!(cd.iter().any(|c| c.str_or("category", "") == "手机"));
+    // 状态价值分布：两件均为默认「在用」，合计 9000
+    let svd = v.get("status_value_dist").unwrap();
+    assert_eq!(svd.get("在用").and_then(|x| x.as_f64()), Some(9000.0));
     // 按分组筛选
     let (_, v) = call(port, "GET", "/api/items?group=%E5%B7%A5%E4%BD%9C%E8%AE%BE%E5%A4%87", None);
     assert_eq!(v.get("total").unwrap().as_i64(), Some(2));
@@ -197,6 +200,47 @@ fn group_and_category_are_independent() {
     let (_, it) = call(port, "GET", &format!("/api/items/{aid}"), None);
     assert_eq!(it.str_or("group", ""), "家庭");
     assert_eq!(it.str_or("category", ""), "电脑");
+    let _ = stop.send(());
+    let _ = TcpStream::connect(("127.0.0.1", port));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn location_rename_and_delete_flow() {
+    let dir = test_dir("locops");
+    let store = Store::open(&dir).unwrap();
+    let (port, stop) = start(store);
+    // 创建
+    let (_, v) = call(port, "POST", "/api/locations", Some(r#"{"name":"书房"}"#));
+    let loc = v.get("id").unwrap().as_i64().unwrap() as u64;
+    // 改名
+    let (st, _) = call(port, "PUT", &format!("/api/locations/{loc}"), Some(r#"{"name":"主卧书房"}"#));
+    assert_eq!(st, 200);
+    let (_, v) = call(port, "GET", "/api/locations", None);
+    assert!(v.get("locations").unwrap().as_arr().unwrap().iter().any(|l| l.str_or("name", "") == "主卧书房"));
+    // 与已有位置重名被拒绝
+    let (st, _) = call(port, "PUT", &format!("/api/locations/{loc}"), Some(r#"{"name":"默认位置"}"#));
+    assert_eq!(st, 400);
+    // 有资产的位置不可删
+    let (_, v) = call(port, "POST", "/api/items", Some(&format!(r#"{{"kind":"asset","name":"台灯","cost":99,"location_id":{loc}}}"#)));
+    let item = v.get("id").unwrap().as_i64().unwrap() as u64;
+    let (st, _) = call(port, "DELETE", &format!("/api/locations/{loc}"), None);
+    assert_eq!(st, 400);
+    // 资产转走后可删
+    let (st, _) = call(port, "PUT", &format!("/api/items/{item}"), Some(r#"{"location_id":1}"#));
+    assert_eq!(st, 200);
+    let (st, _) = call(port, "DELETE", &format!("/api/locations/{loc}"), None);
+    assert_eq!(st, 200);
+    let (_, v) = call(port, "GET", "/api/locations", None);
+    assert!(!v.get("locations").unwrap().as_arr().unwrap().iter().any(|l| l.str_or("name", "") == "主卧书房"));
+    // 至少保留一个位置
+    let (st, _) = call(port, "DELETE", "/api/locations/1", None);
+    assert_eq!(st, 400);
+    // 流水记录改名与删除
+    let (_, v) = call(port, "GET", "/api/ledger?page_size=20", None);
+    let evs = v.get("events").unwrap().as_arr().unwrap();
+    assert!(evs.iter().any(|e| e.str_or("type", "") == "loc_update" && e.str_or("old_name", "") == "书房" && e.str_or("name", "") == "主卧书房"));
+    assert!(evs.iter().any(|e| e.str_or("type", "") == "loc_delete" && e.str_or("name", "") == "主卧书房"));
     let _ = stop.send(());
     let _ = TcpStream::connect(("127.0.0.1", port));
     let _ = std::fs::remove_dir_all(&dir);

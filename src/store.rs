@@ -514,6 +514,46 @@ fn apply_event(st: &mut State, ev: &Value, commit: bool) -> Result<Value, String
             }
             Ok(json::obj(vec![("id", json::n(id as f64)), ("name", json::s(&name))]))
         }
+        "loc_update" => {
+            let id = ev.get("loc_id").and_then(|x| x.as_i64()).ok_or("缺少 loc_id")? as u64;
+            let old = st.locations.get(&id).cloned().ok_or("位置不存在")?;
+            let name = ev.str_or("name", "").trim().to_string();
+            if name.is_empty() || name.chars().count() > 100 {
+                return Err("位置名称必填且不超过 100 字".into());
+            }
+            if st.locations.iter().any(|(k, v)| *k != id && v == &name) {
+                return Err("同名位置已存在".into());
+            }
+            if commit {
+                st.locations.insert(id, name.clone());
+            }
+            Ok(json::obj(vec![
+                ("id", json::n(id as f64)),
+                ("name", json::s(&name)),
+                ("old_name", json::s(&old)),
+            ]))
+        }
+        "loc_delete" => {
+            let id = ev.get("loc_id").and_then(|x| x.as_i64()).ok_or("缺少 loc_id")? as u64;
+            let name = st.locations.get(&id).cloned().ok_or("位置不存在")?;
+            if st.locations.len() <= 1 {
+                return Err("至少保留一个存放位置".into());
+            }
+            let asset_used = st
+                .items
+                .values()
+                .filter(|it| !it.deleted && it.kind == "asset" && it.location_id == id)
+                .count();
+            let stock_used = st.stock.iter().any(|((_, l), q)| *l == id && *q > 0);
+            if asset_used > 0 || stock_used {
+                return Err("该位置下仍有资产或库存，请先转移后再删除".into());
+            }
+            if commit {
+                st.locations.remove(&id);
+                st.stock.retain(|(_, l), _| *l != id);
+            }
+            Ok(json::obj(vec![("id", json::n(id as f64)), ("name", json::s(&name))]))
+        }
         other => Err(format!("未知事件类型 {other}")),
     }
 }
@@ -706,6 +746,22 @@ fn process_event(
     } else {
         None
     };
+    // 位置改名：记录旧名，便于流水展示与重放确定性
+    let loc_old_name = if typ == "loc_update" {
+        ev.get("loc_id")
+            .and_then(|x| x.as_i64())
+            .and_then(|lid| st.locations.get(&(lid as u64)).cloned())
+    } else {
+        None
+    };
+    // 位置删除：记录被删除的位置名，便于流水展示
+    let loc_del_name = if typ == "loc_delete" {
+        ev.get("loc_id")
+            .and_then(|x| x.as_i64())
+            .and_then(|lid| st.locations.get(&(lid as u64)).cloned())
+    } else {
+        None
+    };
     let m = match ev {
         Value::Obj(m) => m,
         _ => return Err("事件必须是对象".into()),
@@ -719,6 +775,12 @@ fn process_event(
     }
     if typ == "loc_create" {
         set_field(m, "id", json::n(st.next_loc_id as f64));
+    }
+    if let Some(old) = loc_old_name {
+        set_field(m, "old_name", json::s(&old));
+    }
+    if let Some(n) = loc_del_name {
+        set_field(m, "name", json::s(&n));
     }
     if let Some(target) = adjust_target {
         // 盘点：以目标数量写入 delta，保证重放确定性

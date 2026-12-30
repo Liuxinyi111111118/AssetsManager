@@ -416,6 +416,10 @@ button{font:inherit}
 .loc-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;transition:transform .2s,border-color .2s,box-shadow .2s}
 .loc-card:hover{transform:translateY(-2px);border-color:var(--line-strong);box-shadow:0 16px 34px -22px rgba(23,25,27,.4)}
 .loc-no{font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;color:var(--red)}
+.loc-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.loc-acts{display:flex;gap:2px;opacity:.55;transition:opacity .18s}
+.loc-card:hover .loc-acts,.loc-acts:focus-within{opacity:1}
+.loc-acts .btn-text{font-size:11.5px;padding:2px 5px}
 .loc-name{font-family:var(--serif);font-size:20px;font-weight:700;letter-spacing:.05em;margin:8px 0 14px;line-height:1.25;word-break:break-all}
 .loc-qty{font-family:var(--serif);font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
 .loc-qty small{font-size:12px;font-family:var(--sans);font-weight:400;color:var(--muted);margin-left:6px}
@@ -666,6 +670,7 @@ const state = {
   operator: localStorage.getItem('am_operator') || '管理员',
   detailId: null,
   stockOp: 'in',
+  ovSdMode: localStorage.getItem('am_sd_mode') || 'count',
   stats: null,
   _confirm: null,
   _locs: [],
@@ -826,17 +831,23 @@ async function renderOverview(root) {
   const C = 2 * Math.PI * 46;
   const off = C * (1 - Math.max(0, Math.min(1, util / 100)));
 
-  // 状态分布
+  // 状态分布（按数量 / 按价值可切换）
+  const sdMode = state.ovSdMode === 'value' ? 'value' : 'count';
+  const sdv = stats.status_value_dist || {};
+  const sdVal = s => (sdMode === 'value' ? (Number(sdv[s]) || 0) : (sd[s] || 0));
+  const sdTotal = STATUS.reduce((a, s) => a + sdVal(s), 0);
   const segHtml = STATUS.map(s => {
-    const c = sd[s] || 0;
-    const pct = assetCount ? (c / assetCount * 100) : 0;
-    return c > 0 ? `<i style="width:${pct}%;background:rgb(${STRGB[s]})" title="${s} ${c}"></i>` : '';
+    const c = sdVal(s);
+    const pct = sdTotal ? (c / sdTotal * 100) : 0;
+    return c > 0 ? `<i style="width:${pct}%;background:rgb(${STRGB[s]})" title="${s} ${sdMode === 'value' ? money(c) : c + ' 件'}"></i>` : '';
   }).join('');
   const legendHtml = STATUS.map(s => {
-    const c = sd[s] || 0;
-    const pct = assetCount ? Math.round(c / assetCount * 100) : 0;
-    return `<div class="legend-row"><span class="swatch" style="background:rgb(${STRGB[s]})"></span><span class="legend-name">${s}</span><span class="legend-val">${c} 件</span><span class="legend-pct">${pct}%</span></div>`;
+    const c = sdVal(s);
+    const pct = sdTotal ? Math.round(c / sdTotal * 100) : 0;
+    const vTxt = sdMode === 'value' ? money(c) : `${c} 件`;
+    return `<div class="legend-row"><span class="swatch" style="background:rgb(${STRGB[s]})"></span><span class="legend-name">${s}</span><span class="legend-val">${vTxt}</span><span class="legend-pct">${pct}%</span></div>`;
   }).join('');
+  const sdToggle = `<div class="filters"><button class="chip ${sdMode === 'count' ? 'on' : ''}" data-act="sd-mode" data-mode="count">按数量</button><button class="chip ${sdMode === 'value' ? 'on' : ''}" data-act="sd-mode" data-mode="value">按价值</button></div>`;
 
   // 构成条形图（分组 / 分类共用）
   const distBars = (arr, key, emptyTitle, emptyHint) => {
@@ -909,7 +920,7 @@ async function renderOverview(root) {
   </section>
   <div class="grid g-ov">
     <div class="card reveal" style="animation-delay:.05s">
-      <div class="card-head"><div><div class="card-kicker">Status · 状态</div><div class="card-title">资产状态分布</div></div><div class="card-meta">共 ${assetCount} 件</div></div>
+      <div class="card-head"><div><div class="card-kicker">Status · 状态</div><div class="card-title">资产状态分布</div></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="card-meta">${sdMode === 'value' ? '共 ' + money(sdTotal) : '共 ' + assetCount + ' 件'}</span>${sdToggle}</div></div>
       <div class="seg">${segHtml || '<i style="width:100%;background:rgba(23,25,27,.08)"></i>'}</div>
       <div class="legend">${legendHtml}</div>
     </div>
@@ -1211,7 +1222,13 @@ async function renderLocations(root) {
     const s = locStats.get(l.id) || {};
     const qty = s.total_qty || 0, ac = s.asset_count || 0, sq = s.sku_qty || 0;
     return `<div class="loc-card reveal" style="animation-delay:${(i * 0.04 + 0.05).toFixed(2)}s">
-      <div class="loc-no">LOC · ${p2(i + 1)}</div>
+      <div class="loc-top">
+        <div class="loc-no">LOC · ${p2(i + 1)}</div>
+        <div class="loc-acts">
+          <button class="btn-text" data-act="loc-rename" data-id="${l.id}" data-name="${esc(l.name)}" title="重命名该位置">重命名</button>
+          <button class="btn-text btn-danger" data-act="loc-delete" data-id="${l.id}" data-name="${esc(l.name)}" data-used="${qty}" title="${qty > 0 ? '该位置下仍有资产或库存，请先转移' : '删除该位置'}">删除</button>
+        </div>
+      </div>
       <div class="loc-name">${esc(l.name)}</div>
       <div class="loc-qty">${num(qty)}<small>件在此处</small></div>
       <div class="loc-sub">资产 ${num(ac)} 件 · 商品库存 ${num(sq)} 件</div>
@@ -1230,13 +1247,36 @@ async function renderLocations(root) {
   </div>
   <div class="loc-grid">${cards || `<div class="card span2">${emptyState('暂无地点', '添加仓库或存放位置，方便追踪资产与库存分布')}</div>`}</div>`;
 }
+function openLocRenameModal(id, name) {
+  openModal(`
+  <div class="modal-head">
+    <div>
+      <div class="card-kicker">RENAME · 重命名位置</div>
+      <div class="modal-title">修改存放地点名称</div>
+      <div class="modal-sub">改名后，原有资产、库存与流水中的位置显示都会同步更新</div>
+    </div>
+    <button class="x-btn" data-act="close-modal">×</button>
+  </div>
+  <form data-form="loc-rename" data-id="${id}" novalidate autocomplete="off">
+    <div class="form-grid">
+      <div class="field span2"><label>位置名称</label><input name="name" maxlength="100" value="${esc(name)}" placeholder="例如：一号仓 / 书房 / 门店货架 A" autocomplete="off"></div>
+    </div>
+    <div class="form-err"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-act="close-modal">取消</button>
+      <button type="submit" class="btn btn-ink">保存</button>
+    </div>
+  </form>`);
+  const inp = $('#modal-root input[name=name]');
+  if (inp) { inp.focus(); inp.select(); }
+}
 
 /* ═══════════════ Ledger ═══════════════ */
 function ledgerBadge(type) {
   const m = {
     create: ['新建', ''], update: ['更新', ''], delete: ['删除', 'del'], status: ['状态', 'sts'],
     in: ['入库', 'in'], out: ['出库', 'out'], adjust: ['盘点', 'adj'], transfer: ['移仓', 'trf'],
-    loc_create: ['位置', ''], link: ['关联', 'sts'], unlink: ['解除', 'adj'],
+    loc_create: ['位置', ''], loc_update: ['位置', ''], loc_delete: ['位置', 'del'], link: ['关联', 'sts'], unlink: ['解除', 'adj'],
   };
   const [label, cls] = m[type] || [type || '事件', ''];
   return `<span class="tbadge ${cls}">${label}</span>`;
@@ -1255,6 +1295,8 @@ function ledgerDesc(ev, locMap) {
     case 'adjust': return `<b>${esc(name)}</b> · 盘点为 <span class="num">${ev.delta || 0}</span> 件（${esc(locName(ev.loc))}）`;
     case 'transfer': return `<b>${esc(name)}</b> · 移仓 <span class="num">${ev.delta || 0}</span> 件：${esc(locName(ev.loc))} → ${esc(locName(ev.to_loc))}`;
     case 'loc_create': return `新增存放位置 <b>${esc(ev.name || '—')}</b>`;
+    case 'loc_update': return `位置改名 <b>${esc(ev.old_name || '—')}</b> → <b>${esc(ev.name || '—')}</b>`;
+    case 'loc_delete': return `删除存放位置 <b>${esc(ev.name || '—')}</b>`;
     case 'link': {
       const child = ev.child_name || ('#' + (ev.child_id || ''));
       return ev.rel === 'part'
@@ -1290,7 +1332,7 @@ async function renderLedger(root) {
   const locMap = {};
   (locs.locations || []).forEach(l => { locMap[l.id] = l.name; });
   const events = data.events || [];
-  const types = [['', '全部事件'], ['create', '新建'], ['update', '更新'], ['status', '状态流转'], ['link', '关联 / 组装'], ['unlink', '解除 / 拆解'], ['in', '入库'], ['out', '出库'], ['adjust', '盘点'], ['transfer', '移仓'], ['delete', '删除'], ['loc_create', '位置']];
+  const types = [['', '全部事件'], ['create', '新建'], ['update', '更新'], ['status', '状态流转'], ['link', '关联 / 组装'], ['unlink', '解除 / 拆解'], ['in', '入库'], ['out', '出库'], ['adjust', '盘点'], ['transfer', '移仓'], ['delete', '删除'], ['loc_create', '位置新增'], ['loc_update', '位置改名'], ['loc_delete', '位置删除']];
   const typeOpts = types.map(([v, l]) => `<option value="${v}" ${typ === v ? 'selected' : ''}>${l}</option>`).join('');
   const body = events.length
     ? `<div class="tl">${events.map(ev => ledgerRow(ev, locMap)).join('')}</div>${pagerHtml(page, pageSize, data.total || 0)}`
@@ -2080,6 +2122,17 @@ document.addEventListener('click', async e => {
       case 'quick-asm': closeQuick(); await openAssembleModal(); break;
       case 'quick-sku': closeQuick(); openItemModal('sku', null); break;
       case 'quick-loc': closeQuick(); go('locations'); setTimeout(() => { const i = $('form[data-form="location"] input[name=name]'); if (i) i.focus(); }, 60); break;
+      case 'loc-rename': openLocRenameModal(Number(el.dataset.id), el.dataset.name || ''); break;
+      case 'loc-delete': {
+        const id = Number(el.dataset.id), lname = el.dataset.name || '';
+        if (Number(el.dataset.used || 0) > 0) { toast('该位置下仍有资产或库存，请先转移后再删除', true); break; }
+        const ok = await confirmDialog('删除存放位置', `确定删除「${lname}」吗？删除后不可恢复。`, '确认删除');
+        if (!ok) break;
+        await api(`/api/locations/${id}?operator=${encodeURIComponent(state.operator)}`, { method: 'DELETE' });
+        toast('位置已删除');
+        refresh();
+        break;
+      }
       case 'open-detail': openDetail(Number(el.dataset.id)); break;
       case 'close-modal': closeModal(); break;
       case 'close-drawer': closeDrawer(); break;
@@ -2209,6 +2262,12 @@ document.addEventListener('click', async e => {
       }
       case 'asset-status': go('assets', { q: state.params.q, grp: state.params.grp, cat: state.params.cat, status: el.dataset.status }); break;
       case 'idle-days': go('overview', { idle_days: el.dataset.days }); break;
+      case 'sd-mode': {
+        state.ovSdMode = el.dataset.mode === 'value' ? 'value' : 'count';
+        localStorage.setItem('am_sd_mode', state.ovSdMode);
+        refresh();
+        break;
+      }
       case 'page-go': {
         const pg = Number(el.dataset.page);
         if (pg >= 1) go(state.page, Object.assign({}, state.params, { page: pg }));
@@ -2259,6 +2318,19 @@ document.addEventListener('submit', async e => {
       try {
         await api('/api/locations', { method: 'POST', body: { name, operator: state.operator } });
         toast('位置已创建');
+        refresh();
+      } catch (err) { showErr(errBox, err.message); }
+      return;
+    }
+    if (kind === 'loc-rename') {
+      const errBox = form.querySelector('.form-err');
+      errBox.classList.remove('show');
+      const name = String(new FormData(form).get('name') || '').trim();
+      if (!name) return showErr(errBox, '请输入位置名称');
+      try {
+        await api('/api/locations/' + form.dataset.id, { method: 'PUT', body: { name, operator: state.operator } });
+        closeModal();
+        toast('位置已重命名');
         refresh();
       } catch (err) { showErr(errBox, err.message); }
       return;

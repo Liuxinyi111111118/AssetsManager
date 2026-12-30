@@ -55,6 +55,17 @@ pub fn route(store: &Store, req: &Request) -> Response {
             _ => err405(),
         };
     }
+    if let Some(a) = path.strip_prefix("/api/locations/") {
+        let id: u64 = match a.parse() {
+            Ok(v) if v > 0 => v,
+            _ => return err400("非法位置 ID"),
+        };
+        return match method {
+            "PUT" => rename_location(store, req, id),
+            "DELETE" => delete_location(store, req, id),
+            _ => err405(),
+        };
+    }
     if path == "/api/ledger" && method == "GET" {
         return list_ledger(store, req);
     }
@@ -708,6 +719,27 @@ fn create_location(store: &Store, req: &Request) -> Response {
     ])))
 }
 
+fn rename_location(store: &Store, req: &Request, id: u64) -> Response {
+    let body = match parse_body(req) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    submit_result(store.submit(json::obj(vec![
+        ("type", json::s("loc_update")),
+        ("loc_id", json::n(id as f64)),
+        ("name", json::s(body.str_or("name", ""))),
+        ("operator", json::s(body.str_or("operator", ""))),
+    ])))
+}
+
+fn delete_location(store: &Store, req: &Request, id: u64) -> Response {
+    submit_result(store.submit(json::obj(vec![
+        ("type", json::s("loc_delete")),
+        ("loc_id", json::n(id as f64)),
+        ("operator", json::s(req.q("operator").unwrap_or(""))),
+    ])))
+}
+
 /// 流水查询：直接读磁盘日志（流水不进内存），倒序分页。
 fn list_ledger(store: &Store, req: &Request) -> Response {
     let page: usize = req.q("page").and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
@@ -849,6 +881,7 @@ fn stats(store: &Store) -> Response {
         let mut stock_value = 0f64;
         let mut retail_value = 0f64;
         let mut status_dist: BTreeMap<String, u64> = BTreeMap::new();
+        let mut status_value_dist: BTreeMap<String, f64> = BTreeMap::new();
         let mut category_dist: BTreeMap<String, (u64, f64)> = BTreeMap::new();
         let mut group_dist: BTreeMap<String, (u64, f64)> = BTreeMap::new();
         let mut tag_dist: BTreeMap<String, (u64, u64)> = BTreeMap::new(); // (总数, 闲置数)
@@ -880,6 +913,7 @@ fn stats(store: &Store) -> Response {
                 asset_count += 1;
                 asset_value += it.cost;
                 *status_dist.entry(it.status.clone()).or_insert(0) += 1;
+                *status_value_dist.entry(it.status.clone()).or_insert(0.0) += it.cost;
                 let e = category_dist.entry(cat.to_string()).or_insert((0, 0.0));
                 e.0 += 1;
                 e.1 += it.cost;
@@ -950,6 +984,9 @@ fn stats(store: &Store) -> Response {
             ("composite_count", json::n(composite_count as f64)),
             ("sub_count", json::n(sub_count as f64)),
             ("status_dist", map_count_json(&status_dist)),
+            ("status_value_dist", Value::Obj(
+                status_value_dist.iter().map(|(k, v)| (k.clone(), json::n(*v))).collect(),
+            )),
             ("category_dist", Value::Arr(
                 category_dist.iter().map(|(k, (c, v))| {
                     json::obj(vec![("category", json::s(k)), ("count", json::n(*c as f64)), ("value", json::n(*v))])
