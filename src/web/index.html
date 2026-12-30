@@ -772,7 +772,7 @@ function parseHash() {
   new URLSearchParams(qs || '').forEach((v, k) => { params[k] = v; });
   return { page: page || 'overview', params };
 }
-function go(page, params = {}) {
+function go(page, params = {}, opts = {}) {
   const clean = {};
   Object.keys(params).forEach(k => {
     const v = params[k];
@@ -780,6 +780,7 @@ function go(page, params = {}) {
   });
   const qs = new URLSearchParams(clean).toString();
   const target = '#/' + page + (qs ? '?' + qs : '');
+  if (opts.top) state._forceTop = true;
   if (location.hash === target) {
     state.page = page; state.params = clean; render();
   } else {
@@ -799,12 +800,35 @@ function render() {
   if (gs) gs.value = (page === 'assets' && state.params.q) ? state.params.q : '';
   document.title = (TITLES[page] || '资产管家') + ' · 资产管家';
   const root = $('#view');
-  root.classList.remove('page-enter');
-  void root.offsetWidth;
-  root.classList.add('page-enter');
   const fn = PAGES[page] || renderOverview;
-  fn(root).catch(e => { root.innerHTML = errorState(e && e.message ? e.message : String(e)); });
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  const samePage = state._renderedPage === page;
+  const toTop = !samePage || !!state._forceTop;
+  state._renderedPage = page;
+  state._forceTop = false;
+  const mySeq = (state._renderSeq = (state._renderSeq || 0) + 1);
+  const y = toTop ? 0 : window.scrollY;
+  if (toTop) {
+    // 切换页面 / 分页跳转：回到顶部并先显示骨架
+    root.classList.remove('page-enter');
+    root.innerHTML = '<div class="card sk" style="height:320px"></div>';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  // 离屏渲染完成后一次性替换：同页刷新/切换筛选时保留滚动位置，不闪骨架屏；
+  // 渲染序号保证快速连续点击/切页时过期结果不会覆盖新页面
+  const tmp = document.createElement('div');
+  fn(tmp)
+    .catch(e => { tmp.innerHTML = errorState(e && e.message ? e.message : String(e)); })
+    .then(() => {
+      if (state._renderSeq !== mySeq) return;
+      root.classList.remove('page-enter');
+      if (toTop) {
+        void root.offsetWidth;
+        root.classList.add('page-enter');
+      }
+      root.innerHTML = tmp.innerHTML;
+      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo({ top: Math.min(y, maxY), behavior: 'instant' });
+    });
 }
 
 /* ═══════════════ Overview ═══════════════ */
@@ -1027,8 +1051,8 @@ function collectRows(out, wnodes, depth, lanesFull, collapsed, forced) {
   });
 }
 function refreshAssetsSilent() {
-  if (state.page === 'assets') renderAssets($('#view'), { silent: true }).catch(() => {});
-  else refresh();
+  // 统一走同页离屏刷新：保持滚动位置、不闪骨架屏，并带渲染序号防过期覆盖
+  render();
 }
 
 async function renderAssets(root, opts) {
@@ -2115,7 +2139,7 @@ document.addEventListener('click', async e => {
   const closeQuick = () => { const m = $('#quick-menu'); if (m) m.classList.remove('open'); };
   try {
     switch (act) {
-      case 'nav': closeQuick(); go(el.dataset.page); break;
+      case 'nav': closeQuick(); go(el.dataset.page, {}, { top: true }); break;
       case 'refresh': refresh(); break;
       case 'quick-toggle': { const m = $('#quick-menu'); if (m) m.classList.toggle('open'); break; }
       case 'quick-asset': closeQuick(); openItemModal('asset', null); break;
@@ -2200,13 +2224,13 @@ document.addEventListener('click', async e => {
         const cs = treeCollapsedSet();
         if (cs.has(id)) cs.delete(id); else cs.add(id);
         saveTreeCollapsed();
-        await renderAssets($('#view'), { silent: true });
+        refreshAssetsSilent();
         break;
       }
       case 'tree-expand-all': {
         treeCollapsedSet().clear();
         saveTreeCollapsed();
-        await renderAssets($('#view'), { silent: true });
+        refreshAssetsSilent();
         break;
       }
       case 'tree-collapse-all': {
@@ -2214,7 +2238,7 @@ document.addEventListener('click', async e => {
         const walk = ns => ns.forEach(n => { if ((n.children || []).length) { cs.add(n.id); walk(n.children); } });
         walk(state._treeRoots || []);
         saveTreeCollapsed();
-        await renderAssets($('#view'), { silent: true });
+        refreshAssetsSilent();
         break;
       }
       case 'link-open': {
@@ -2270,7 +2294,7 @@ document.addEventListener('click', async e => {
       }
       case 'page-go': {
         const pg = Number(el.dataset.page);
-        if (pg >= 1) go(state.page, Object.assign({}, state.params, { page: pg }));
+        if (pg >= 1) go(state.page, Object.assign({}, state.params, { page: pg }), { top: true });
         break;
       }
       case 'import-dry': await runImport(true); break;
