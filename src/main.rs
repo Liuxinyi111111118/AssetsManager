@@ -6,8 +6,6 @@ use assets_manager::http::{self, Request, Response};
 use assets_manager::store::Store;
 use std::sync::Arc;
 
-const INDEX_HTML: &str = include_str!("web/index.html");
-
 fn main() {
     let port: u16 = std::env::args()
         .nth(1)
@@ -38,8 +36,10 @@ fn main() {
     println!("关闭此窗口即停止服务。数据目录: {}", data_dir.display());
 
     let handler = Arc::new(move |req: &Request| -> Response {
-        if req.method == "GET" && req.path == "/" {
-            return Response::html(INDEX_HTML);
+        if req.method == "GET" {
+            if let Some(resp) = assets_manager::web::serve(&req.path) {
+                return resp;
+            }
         }
         if req.path.starts_with("/api/") {
             return assets_manager::api::route(&store, req);
